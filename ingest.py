@@ -1,15 +1,17 @@
 import os 
-import re
 import chromadb 
 import time
+import pickle
 import logging
 
 from google import genai
-from dotenv import load_dotenv 
+from dotenv import load_dotenv
+from rank_bm25 import BM25Okapi
 
 from utils.loader import load_pdf_hybrid 
+from utils.tokenizer import tokenize
 from utils.processor import fixed_size_chunking
-from configs import EMBEDDING_MODEL, VECTOR_DB_PATH, COLLECTION_NAME
+from configs import EMBEDDING_MODEL, VECTOR_DB_PATH, COLLECTION_NAME, BM25_INDEX_PATH
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
@@ -84,6 +86,30 @@ def process_single_file(
     except Exception as e:
         print(f"Error processing {filename} for user {user_id}: {e}")
     
+
+def build_and_save_bm25(
+    collection
+):
+    logging.info("Building BM25 index from ChromaDB...")
+    
+    # Load all documents and metadatas from ChromaDB
+    all_data = collection.get(include=["documents", "metadatas"])
+    documents = all_data["documents"]
+    metadatas = all_data["metadatas"]
+
+    # Tokenize documents and prepare corpus for BM25
+    tokenized_corpus = [tokenize(doc) for doc in documents]
+    bm25 = BM25Okapi(tokenized_corpus)
+    
+    with open(BM25_INDEX_PATH, "wb") as f:
+        pickle.dump({
+            "bm25": bm25,
+            "documents": documents,
+            "metadatas": metadatas
+        }, f)
+    
+    logging.info(f"BM25 index built and saved to {BM25_INDEX_PATH}.")
+    
     
 def process_dir(
     dir_path,
@@ -102,5 +128,5 @@ if __name__ == "__main__":
     client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
     db = chromadb.PersistentClient(path=VECTOR_DB_PATH)
     collection = db.get_or_create_collection(name=COLLECTION_NAME)
-
     process_dir("./data/fpt-anual-report/", collection, client)
+    build_and_save_bm25(collection)
